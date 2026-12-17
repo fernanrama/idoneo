@@ -256,6 +256,9 @@ class AlmacenMemoria:
             self._sesiones.clear()
             self._turnos.clear()
 
+    def comprobar_conexion(self) -> None:
+        pass
+
     def cerrar(self) -> None:
         pass
 

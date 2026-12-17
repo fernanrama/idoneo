@@ -13,6 +13,7 @@ import json
 import re
 import uuid
 import os
+import time
 import weakref
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -25,7 +26,10 @@ load_dotenv(Path(__file__).resolve().parents[2] / ".env")  # .env en la raíz de
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, Response  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
+from psycopg import OperationalError as ErrorPostgres  # noqa: E402
 from pydantic import BaseModel, ConfigDict, Field, field_validator  # noqa: E402
+from sqlalchemy.exc import OperationalError  # noqa: E402
 
 from . import acceso, asesor_demo, audio, demo_operador, entidad, limites, voz  # noqa: E402
 from .agentes import chat as entrevistador  # noqa: E402
@@ -41,12 +45,45 @@ log = logging.getLogger("perfil.api")
 mcp_app = mcp.streamable_http_app()  # crea el gestor de sesiones MCP; se monta al final del archivo
 
 
-@asynccontextmanager
-async def lifespan(_app: FastAPI):
-    store.tipo_almacen()  # configura el almacén (PERFIL_ALMACEN) y falla pronto si la base no está lista
+def _preparar_almacen():
+    store.comprobar_conexion()
     if os.getenv("LOAD_DEMO_FIXTURE", "1") == "1":
         store.asegurar_fixture("carmen-68")  # solo si falta: no pisa datos guardados en la base
         store.asegurar_fixture("carmen-corta")  # entrevista corta del pitch (DATOS SIMULADOS)
+
+
+_REINTENTO_S = 60
+_SIN_ALMACEN = {"/api/health", "/api/demo/profile", "/api/demo/constraints"}
+
+
+def _marcar_caida(api: FastAPI, error: OperationalError):
+    # Un bloqueo de escritura o una consulta cancelada no significan que Postgres esté caído.
+    causa = error.orig
+    if not isinstance(causa, ErrorPostgres) or (
+        causa.sqlstate and not causa.sqlstate.startswith("08") and causa.sqlstate not in {"57P01", "57P02", "57P03"}
+    ):
+        raise error
+    if api.state.reintentar_en is None:
+        log.error('{"event":"almacen_no_disponible","status":"degraded"}')
+    api.state.reintentar_en = time.monotonic() + _REINTENTO_S
+
+
+async def _inicializar(api: FastAPI):
+    try:
+        await asyncio.to_thread(_preparar_almacen)
+    except OperationalError as error:
+        # No sustituir Postgres por un almacén vacío ni ocultar errores de esquema o de los fixtures.
+        _marcar_caida(api, error)
+    else:
+        if api.state.reintentar_en is not None:
+            log.info('{"event":"almacen_recuperado","status":"ok"}')
+        api.state.reintentar_en = None
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    _app.state.recuperando = asyncio.Lock()
+    await _inicializar(_app)
     asesor_demo.avisar_si_activo()  # DEMO_ADVISOR_MODE: apagado por defecto
     mcp_demo.avisar_si_activa()  # MCP_DEMO_TOKEN: desactivada por defecto
     async with mcp.session_manager.run():
@@ -64,6 +101,29 @@ def origenes_permitidos(valor: str) -> list[str]:
 
 
 app = FastAPI(title="API del perfil", version="1.0.0", lifespan=lifespan)
+app.state.reintentar_en = None
+
+
+# Dentro de CORS para que el navegador pueda leer el 503 y ofrecer la demo fija.
+@app.middleware("http")
+async def disponibilidad(request: Request, call_next):
+    estado = request.app.state
+    if request.url.path in _SIN_ALMACEN and request.method == "GET":
+        return await call_next(request)
+    if (estado.reintentar_en is not None and time.monotonic() >= estado.reintentar_en
+            and not estado.recuperando.locked()):
+        async with estado.recuperando:
+            await _inicializar(request.app)
+    if estado.reintentar_en is None:
+        try:
+            return await call_next(request)
+        except OperationalError as error:
+            # Nunca repetir una petición que podría haber escrito antes de perder la conexión.
+            _marcar_caida(request.app, error)
+    return JSONResponse({"detail": "Almacén temporalmente no disponible"}, status_code=503,
+                        headers={"Retry-After": str(_REINTENTO_S), "Cache-Control": "no-store"})
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origenes_permitidos(os.getenv("CORS_ORIGINS", "http://localhost:3000")),
@@ -146,6 +206,14 @@ class ActualizacionMemoria(BaseModel):
 
 @app.get("/api/health")
 def health():
+    """Vitalidad de Render. La demo fija no depende de la conexión con Postgres."""
+    return {"status": "ok" if app.state.reintentar_en is None else "degraded"}
+
+
+@app.get("/api/ready")
+def ready():
+    """Disponibilidad de la API con su almacén real."""
+    store.comprobar_conexion()
     return {"status": "ok"}
 
 

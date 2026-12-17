@@ -60,7 +60,8 @@ def crear_motor(url: str | None = None) -> Engine:
 
         return motor
     # Supabase Session pooler: pocas conexiones y comprobación antes de usar cada una.
-    return create_engine(url, pool_pre_ping=True, pool_size=5, max_overflow=2)
+    opciones = {} if "connect_timeout" in u.query else {"connect_timeout": 5}
+    return create_engine(url, pool_pre_ping=True, pool_size=5, max_overflow=2, connect_args=opciones)
 
 
 def preparar(motor: Engine) -> None:
