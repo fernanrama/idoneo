@@ -95,7 +95,7 @@ __all__ = [
     "perfil", "perfil_para_consumidor", "versiones", "crear", "comprobar_parche", "aplicar",
     "anadir_alertas", "validar", "crear_sesion", "sesion", "anadir_turno", "cargar_fixture",
     "asegurar_fixture", "guardar_personal", "actualizar_personal", "personal", "borrar_personal",
-    "finalizar_sesion", "reiniciar",
+    "finalizar_sesion", "reiniciar", "comprobar_conexion",
     "Rechazo", "separar_parches", "separar_alertas", "registrar_rechazo", "rechazos",
 ]
 
@@ -140,6 +140,10 @@ def _a() -> Almacen:
 
 def tipo_almacen() -> str:
     return _a().tipo
+
+
+def comprobar_conexion() -> None:
+    _a().comprobar_conexion()
 
 
 def _candado(client_id: str) -> threading.RLock:

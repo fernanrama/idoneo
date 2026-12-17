@@ -6,7 +6,7 @@ ejecuta también al arrancar cada subproceso de los tests (servidores uvicorn, m
 - Claves de proveedores de pago: definidas y VACÍAS. `load_dotenv` no sobrescribe variables que ya existen,
   así que el `.env` del repositorio no puede rellenarlas. Un test que necesite una clave pone una ficticia.
 - Red: solo sockets UNIX y loopback (127.0.0.0/8, ::1). Cualquier otro destino falla sin abrir conexión.
-- uvloop desactivado en este proceso: su bucle conecta sin pasar por `socket`, y el estándar sí pasa.
+- uvloop desactivado. En Windows, asyncio usa ConnectEx directamente y requiere el mismo filtro.
 """
 
 from __future__ import annotations
@@ -50,6 +50,18 @@ def _activar_red() -> None:
 
     connect._aislamiento = True  # type: ignore[attr-defined]
     socket.socket.connect, socket.socket.connect_ex = connect, connect_ex
+
+    if sys.platform == "win32":
+        from asyncio.windows_events import IocpProactor
+
+        conectar_iocp = IocpProactor.connect
+
+        def conectar(self, conn, address):
+            if not _permitido(conn, address):
+                raise ConnectionRefusedError(f"{MENSAJE} ({address!r})")
+            return conectar_iocp(self, conn, address)
+
+        IocpProactor.connect = conectar
 
 
 class _SinUvloop:

@@ -52,7 +52,8 @@ mismos pasos. Mientras no se aplique, el backend arranca igual, solo sin audio.
    - `DATABASE_URL`: la misma cadena del Session pooler.
    - `ANTHROPIC_API_KEY`, `ELEVENLABS_API_KEY`, `ELEVENLABS_AGENT_ID`.
    - `CORS_ORIGINS`: de momento `https://example.com`; se corrige en el paso 4.
-3. Crea el servicio. Cuando termine, abre `https://<servicio>.onrender.com/api/health`: debe responder `{"status":"ok"}`.
+3. Crea el servicio. Cuando termine, abre `https://<servicio>.onrender.com/api/ready`. Debe responder
+   HTTP 200 con `{"status":"ok"}` tras comprobar el almacén.
 
 `CLIENT_ACCESS_SECRET`, `ADMIN_TOKEN` y `VOICE_USER_ID_SECRET` los genera Render. El plan gratuito se duerme
 tras 15 minutos sin uso y tarda cerca de un minuto en despertar; el plan Starter no se duerme.
@@ -96,3 +97,22 @@ tras 15 minutos sin uso y tarda cerca de un minuto en despertar; el plan Starter
 
 Si algo falla, los **Logs** de Render muestran el error del backend. Un error de CORS en la consola del
 navegador casi siempre es `CORS_ORIGINS` mal escrito.
+
+### Si la demo funciona pero no se pueden guardar entrevistas
+
+Render comprueba que el proceso responde en `/api/health`. Si pierde la conexión con Postgres, devuelve
+HTTP 200 con `{"status":"degraded"}`. Para vigilar la disponibilidad de las entrevistas usa `/api/ready`,
+que devuelve HTTP 503 durante la caída. En los logs aparece `almacen_no_disponible`.
+
+Mientras dure la caída, solo se puede consultar el perfil ficticio y las restricciones de la demo fija
+si `DEMO_ENDPOINTS=1`. Las escrituras devuelven 503. El servidor conserva el almacén configurado y no
+reproduce las peticiones fallidas. Si se perdió la conexión mientras se guardaba un cambio, comprueba el
+estado antes de repetirlo.
+
+1. Comprueba en Supabase que el proyecto de producción está activo. Si figura en pausa, reanúdalo.
+2. Si ya está activo, compara el host, el puerto y el usuario de **Connect → Session pooler** con la
+   variable `DATABASE_URL` en Render. Mantén la contraseña fuera de los logs y del repositorio.
+3. Pasados 60 segundos desde el último fallo, la próxima petición que necesite el almacén, incluida
+   `/api/ready`, intentará reconectar. Comprueba HTTP 200, el evento `almacen_recuperado` si sigue
+   corriendo el mismo proceso y la creación de una sesión de demo. Una migración pendiente que impida
+   arrancar requiere corregir el esquema.

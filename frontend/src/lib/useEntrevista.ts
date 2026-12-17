@@ -2,7 +2,7 @@
 
 import { useConversation } from "@elevenlabs/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "./api";
+import { api, ErrorAPI } from "./api";
 import { perfilParcial, vocesEspanol } from "./demo";
 import { GUION_CARMEN } from "./guion";
 import { useOnboarding } from "./onboarding";
@@ -17,6 +17,13 @@ export type EstadoAsistente = "reposo" | "habla" | "escucha" | "anotado" | "paus
 const AGENT_ID = process.env.NEXT_PUBLIC_ELEVENLABS_AGENT_ID;
 const SONDEO_MS = 1500;
 const DESTELLO_MS = 1600;
+
+function errorEntrevista(error: unknown): string {
+  if (error instanceof ErrorAPI && error.status === 503) {
+    return "La entrevista no está disponible ahora. Puedes ver la demo guiada de Carmen o volver más tarde.";
+  }
+  return error instanceof Error ? error.message : String(error);
+}
 
 /** Cuántos datos MiFID tienen ya valor: cuando sube, el aura destella «Anotado». */
 function datosConValor(p: Perfil | null): number {
@@ -161,7 +168,7 @@ export function useEntrevista() {
       await conversacion.startSession(await opcionesVoz(s.session_id, AGENT_ID));
       setEstado("activa");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorEntrevista(e));
       setEstado("error");
     }
   }, [conversacion, nuevaSesion]);
@@ -179,8 +186,8 @@ export function useEntrevista() {
         if (r.finished) setEstado("terminada");
       } catch (e) {
         const m = e instanceof Error ? e.message : String(e);
-        if (m.startsWith("503")) {
-          setError("El modo texto no está disponible: el backend no tiene clave de Claude.");
+        if (e instanceof ErrorAPI && e.status === 503) {
+          setError(errorEntrevista(e));
           setEstado("error");
         } else if (m.startsWith("429")) {
           setError(m.slice(4));
@@ -212,7 +219,7 @@ export function useEntrevista() {
       setEstado("activa");
       await turnoTexto(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorEntrevista(e));
       setEstado("error");
     }
   }, [nuevaSesion, turnoTexto]);

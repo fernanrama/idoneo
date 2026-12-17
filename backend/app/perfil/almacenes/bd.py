@@ -72,7 +72,11 @@ class AlmacenBD:
     def desde_url(cls, url: str | None = None) -> AlmacenBD:
         """Sin url usa DATABASE_URL (o SQLite local). En Postgres exige las migraciones aplicadas."""
         motor = db.crear_motor(url)
-        db.preparar(motor)
+        try:
+            db.preparar(motor)
+        except Exception:
+            motor.dispose()
+            raise
         return cls(motor)
 
     # ---------- perfil (capa MiFID) ----------
@@ -356,6 +360,10 @@ class AlmacenBD:
         migrar.aplicar(self.motor)
         inspect(self.motor).clear_cache()
         self._con_audio = None
+
+    def comprobar_conexion(self) -> None:
+        with self._conexion() as c:
+            c.execute(select(1))
 
     def cerrar(self) -> None:
         self.motor.dispose()
